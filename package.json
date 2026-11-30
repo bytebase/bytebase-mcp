@@ -26,10 +26,10 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc && node scripts/copy-assets.mjs",
+    "build": "tsc && tsc -p src/card && node scripts/build-card.mjs && node scripts/copy-assets.mjs",
     "start": "node dist/index.js",
-    "typecheck": "tsc --noEmit",
-    "test": "node --test test/config.test.mjs test/browser.test.mjs test/smoke.test.mjs test/sessions.test.mjs",
+    "typecheck": "tsc --noEmit && tsc -p src/card",
+    "test": "node --test test/config.test.mjs test/browser.test.mjs test/smoke.test.mjs test/sessions.test.mjs test/card.test.mjs",
     "sync-tools": "node scripts/sync-tools.mjs",
     "render-readme": "node scripts/render-readme.mjs",
     "sync-version": "node scripts/sync-version.mjs",
@@ -52,7 +52,9 @@
     "@modelcontextprotocol/sdk": "1.32.2"
   },
   "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "1.7.5",
     "@types/node": "^22.13.10",
+    "esbuild": "0.28.2",
     "typescript": "^5.7.2"
   }
 }

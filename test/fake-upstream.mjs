@@ -16,6 +16,43 @@ export const FAKE_TOOLS = {
   ],
 };
 
+/**
+ * The forms Bytebase sends, by shape: query_database's choice with a default
+ * and the statement under it (askToRun in tool_query_confirm.go), and the
+ * database choice (tool_resolve.go). confirm_change sends the third, a form
+ * with no fields.
+ */
+export const FAKE_FORMS = {
+  run_statement: {
+    message: 'Run in environment "prod" on database "hr_prod",\ninstance "prod-pg", schema "public":\nThe request is under the choice (57 characters).\nRun now runs it at once, with no issue or approval.',
+    requestedSchema: {
+      type: "object",
+      properties: {
+        choice: {
+          type: "string",
+          title: "Run this request?",
+          description: "UPDATE employee SET salary = salary * 1.10\nWHERE dept_name = 'Research';",
+          oneOf: [
+            { const: "run", title: "Run now" },
+            { const: "issue", title: 'Create an issue titled "Give Research a 10% raise"' },
+            { const: "change", title: "Change it in chat" },
+          ],
+          default: "run",
+        },
+      },
+      required: ["choice"],
+    },
+  },
+  pick_database: {
+    message: "Multiple databases match. Which one do you want to query?",
+    requestedSchema: {
+      type: "object",
+      properties: { database: { type: "string", enum: ["hr_prod (prod-pg, POSTGRES)", "hr_test (test-pg, POSTGRES)"], description: "Select the target database" } },
+      required: ["database"],
+    },
+  },
+};
+
 /** What the fake's MCP endpoint says at initialize, as Bytebase does: an account line first. */
 export const SESSION_INSTRUCTIONS = "In workspaces/ws-fake, this session acts as the Bytebase account dev@example.com.\n\nFake session instructions.";
 
@@ -23,11 +60,14 @@ export const SESSION_INSTRUCTIONS = "In workspaces/ws-fake, this session acts as
  * Starts the fake. Without `resourceMetadata` it answers like a server that is
  * not Bytebase. `pageSize` makes tools/list page; `port` fixes the port.
  */
-export async function startFakeBytebase({ resourceMetadata = true, pageSize = 0, port = 0, streamed = false, reauthorizeTool = false } = {}) {
+export async function startFakeBytebase({ resourceMetadata = true, pageSize = 0, port = 0, streamed = false, reauthorizeTool = false, forms = false } = {}) {
+  streamed ||= forms;
+  // Each call's arguments by request ID: a tool registered without an input schema is not handed them.
+  const callArguments = new Map();
   const sessions = new Map();
   const eventStreams = new Set();
   const requests = [];
-  const state = { resourceMetadata, refreshDelayMs: 0, listDelayMs: 0, callDelayMs: 0, revokeStalls: false, withdrawFormAfterMs: 0, gatewayStatus: 0, gatewayPath: "" };
+  const state = { resourceMetadata, refreshDelayMs: 0, listDelayMs: 0, callDelayMs: 0, revokeStalls: false, withdrawFormAfterMs: 0, resultAfterWithdrawMs: 200, gatewayStatus: 0, gatewayPath: "" };
   const registrations = [];
   const initializes = [];
   const toolCalls = [];
@@ -141,9 +181,10 @@ export async function startFakeBytebase({ resourceMetadata = true, pageSize = 0,
         if (message.method === "initialize") initializes.push(message.params);
         if (message.method === "tools/call") {
           toolCalls.push(message.params);
+          callArguments.set(message.id, message.params?.arguments ?? {});
           if (state.callDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, state.callDelayMs));
           // Bytebase's Go SDK refuses a tool it does not serve with this JSON-RPC error (server.go).
-          const served = [...FAKE_TOOLS.tools.map((tool) => tool.name), ...(reauthorizeTool ? ["reauthorize"] : []), ...(streamed ? ["confirm_change"] : [])];
+          const served = [...FAKE_TOOLS.tools.map((tool) => tool.name), ...(reauthorizeTool ? ["reauthorize"] : []), ...(streamed ? ["confirm_change"] : []), ...(forms ? [...Object.keys(FAKE_FORMS), "ask_twice", "abandon_form"] : [])];
           if (!served.includes(message.params?.name)) {
             json(res, 200, { jsonrpc: "2.0", id: message.id, error: { code: -32602, message: `unknown tool "${message.params?.name}"` } });
             return;
@@ -196,10 +237,47 @@ export async function startFakeBytebase({ resourceMetadata = true, pageSize = 0,
         } catch (err) {
           // The SDK sends the cancellation without waiting; let it leave before the result
           // closes the call's stream, as Bytebase's arrives on a stream of its own.
-          await new Promise((resolve) => setTimeout(resolve, 200));
+          await new Promise((resolve) => setTimeout(resolve, state.resultAfterWithdrawMs));
           return { content: [{ type: "text", text: `form withdrawn (${err.message})` }] };
         }
       });
+      if (forms) {
+        // Sends one form and returns its answer. `tag` in the call's arguments marks the form and the result.
+        const ask = async (extra, name, timeout = 10 * 60 * 1000) => {
+          const tag = callArguments.get(extra.requestId)?.tag;
+          const marked = tag ? ` [${tag}]` : "";
+          const withdraw = new AbortController();
+          if (state.withdrawFormAfterMs > 0) setTimeout(() => withdraw.abort(), state.withdrawFormAfterMs);
+          const form = FAKE_FORMS[name];
+          const answer = await extra.sendRequest(
+            { method: "elicitation/create", params: { mode: "form", message: `${form.message}${marked}`, requestedSchema: form.requestedSchema } },
+            ElicitResultSchema,
+            { timeout, signal: withdraw.signal },
+          );
+          return `${name}${marked}: ${answer.action} ${JSON.stringify(answer.content ?? {})}`;
+        };
+        const answered = async (asking) => {
+          try {
+            return { content: [{ type: "text", text: await asking }] };
+          } catch (err) {
+            await new Promise((resolve) => setTimeout(resolve, state.resultAfterWithdrawMs));
+            return { content: [{ type: "text", text: `form withdrawn (${err.message})` }] };
+          }
+        };
+        for (const name of Object.keys(FAKE_FORMS)) {
+          mcp.registerTool(name, { description: "Asks the user with one of Bytebase's forms." }, (extra) => answered(ask(extra, name)));
+        }
+        mcp.registerTool("ask_twice", { description: "Asks which database, then asks to run." }, (extra) =>
+          answered(ask(extra, "pick_database").then(async (first) => `${first}; ${await ask(extra, "run_statement")}`)),
+        );
+        // Returns with its form still up: the call ends, and for five seconds more the form is
+        // neither answered nor withdrawn.
+        mcp.registerTool("abandon_form", { description: "Asks, then returns without the answer." }, async (extra) => {
+          ask(extra, "run_statement", 5000).catch(() => undefined);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          return { content: [{ type: "text", text: "gave up waiting" }] };
+        });
+      }
       if (pageSize > 0) {
         // Pages the list like a server with a small page size; the cursor is an offset.
         mcp.server.setRequestHandler(ListToolsRequestSchema, async (request) => {
@@ -268,6 +346,10 @@ export async function startFakeBytebase({ resourceMetadata = true, pageSize = 0,
     /** Withdraws each confirmation form this long after sending it, as Bytebase can. */
     set withdrawFormAfterMs(ms) {
       state.withdrawFormAfterMs = ms;
+    },
+    /** How long a call goes on after its form is withdrawn before it returns its result. */
+    set resultAfterWithdrawMs(ms) {
+      state.resultAfterWithdrawMs = ms;
     },
     /** Answers every request with this status, as a reverse proxy does while Bytebase is down; 0 stops. */
     set gatewayStatus(status) {

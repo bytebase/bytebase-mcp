@@ -61,6 +61,32 @@ Add the server to your MCP client with your instance's external URL:
 
 When the server first starts, it opens your browser on Bytebase's authorization page. Sign in, review what the session may do, and click **Allow**. Bytebase shows your AI client by name there, and each client application signs in once per instance. The token is stored under `~/.bytebase-mcp/` with owner-only permissions and refreshed automatically; several sessions share it safely. Set `BYTEBASE_MCP_NO_BROWSER=1` to print the sign-in URL instead of opening a browser.
 
+### Claude Desktop
+
+1. In Claude Desktop, click your name in the lower-left corner, then **Settings > Desktop app > Extensions > Edit config**. A folder opens.
+2. From that folder, open `claude_desktop_config.json` in a text editor, add the entry above, and save it.
+3. Quit and reopen Claude Desktop. In the browser window that opens, sign in to Bytebase and click **Allow**.
+
+Claude Desktop's chat cannot show Bytebase's confirmation form. So Bytebase tells Claude to ask you in chat before a statement that may write, and the statement then runs without a form. The tools that need the form, such as approving an issue, give you a link to the Bytebase console instead.
+
+**Experimental: confirm in a card.** Add `"BYTEBASE_MCP_CARD": "1"` to the entry's `env`, then quit and reopen Claude Desktop. Bytebase's confirmation then shows as a card in the chat:
+
+1. Claude calls a Bytebase tool, and Bytebase stops to ask you. Nothing has run.
+2. Claude calls `show_confirmation_card`, and the card appears under that call. Claude Desktop may first ask whether Bytebase may show it; choose **Always allow**.
+3. You choose in the card, for example **Run now**, or you click **Decline**. The card shows Bytebase's result and tells Claude what you chose.
+
+You can answer a card for 10 minutes. After that, or once it is answered, a click on it changes nothing.
+
+This depends on Claude Desktop drawing a card from a server it starts with a command, which it may not do yet. If no card appears, nothing runs: the request waits, and Bytebase ends it after 11 minutes. Remove `BYTEBASE_MCP_CARD` to go back. The server's log shows how far Claude Desktop got (on macOS, `~/Library/Logs/Claude/mcp-server-bytebase.log`):
+
+| Log line | Meaning |
+| --- | --- |
+| `client claude-ai: ... MCP Apps views not declared; confirmations are asked in chat` | Claude Desktop did not offer to draw cards, so nothing changed |
+| `... MCP Apps views declared; confirmations show as a card` | The card is on |
+| `confirmation c1 waits for the card` | Bytebase asked, and Claude was told to show the card |
+| `the client read the confirmation card` | Claude Desktop fetched the card to draw it |
+| `confirmation c1 answered: accept` | Your answer reached Bytebase |
+
 ### Commands
 
 | Command | What it does |
@@ -79,6 +105,7 @@ Every command takes `--url <bytebase-url>` in place of `BYTEBASE_URL`.
 | `BYTEBASE_MCP_HOME` | `~/.bytebase-mcp` | Where sign-ins live, one per instance and client app |
 | `BYTEBASE_MCP_CALLBACK_PORT` | `51789` | Loopback port that receives the OAuth redirect |
 | `BYTEBASE_MCP_NO_BROWSER` | unset | Set to `1` to print the sign-in URL instead of opening a browser |
+| `BYTEBASE_MCP_CARD` | unset | Experimental. Set to `1` to show Bytebase's confirmations as a card, in a client that draws MCP Apps views and shows no form. See [Claude Desktop](#claude-desktop) |
 
 ## Tools
 
@@ -108,7 +135,7 @@ Generated from Bytebase 3.25.0.
 
 1. With `BYTEBASE_URL` set, the server answers `initialize` at once. If you have signed in before, it opens a session first and passes on your instance's own instructions and tools. Otherwise it lists the bundled snapshot and starts the browser sign-in. A tool call made before then waits for the sign-in, or starts one. Once you have signed in, it announces your instance's own tools with `tools/list_changed`.
 2. It connects to `<BYTEBASE_URL>/mcp` over Streamable HTTP. With no valid token it runs the OAuth authorization-code flow with PKCE: discovery through `/.well-known/oauth-protected-resource/mcp`, dynamic client registration, browser sign-in, loopback redirect.
-3. Tool lists, tool calls, results and confirmation forms pass through unchanged, paging included.
+3. Tool lists, tool calls, results and confirmation forms pass through unchanged, paging included. With `BYTEBASE_MCP_CARD=1`, a client that draws MCP Apps views and shows no form gets each form as a card, and the server adds the card's two tools to the list.
 4. Without `BYTEBASE_URL`, the server lists the bundled snapshot so MCP directories can show Bytebase's tools, and every tool call says to set `BYTEBASE_URL`. A configured server lists the snapshot only until your session opens.
 
 The design, with every state the server can be in, is in [docs/DESIGN.md](docs/DESIGN.md).

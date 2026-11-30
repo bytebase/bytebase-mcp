@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bytebase card preview</title>
+<style>
+:root { color-scheme: light dark; }
+body { margin: 0 auto; padding: 20px; max-width: 760px; font: 14px/1.5 system-ui, sans-serif; }
+h1 { font-size: 18px; margin: 0 0 4px; }
+p.lede { margin: 0 0 16px; opacity: .75; }
+form { display: grid; gap: 8px; margin-bottom: 20px; }
+select, textarea, button { font: inherit; padding: 6px 8px; }
+textarea { font-family: ui-monospace, Menlo, monospace; min-height: 120px; }
+button { justify-self: start; cursor: pointer; }
+.entry { border-top: 1px solid color-mix(in srgb, currentColor 20%, transparent); padding: 10px 0; }
+.who { font-size: 12px; font-weight: 600; opacity: .7; }
+.entry pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.5 ui-monospace, Menlo, monospace; }
+iframe { width: 100%; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 10px; margin-top: 8px; height: 60px; background: transparent; }
+</style>
+</head>
+<body>
+<h1>Bytebase card preview</h1>
+<p class="lede">This page plays the host and the model. Tools the card alone may call are hidden from the list, as a host hides them from the model.</p>
+<form id="call">
+  <label>Tool <select id="tool"></select></label>
+  <label>Arguments (JSON) <textarea id="args">{}</textarea></label>
+  <button type="submit">Call as the model</button>
+</form>
+<div id="transcript" data-testid="transcript"></div>
+<script src="/host.js"></script>
+</body>
+</html>

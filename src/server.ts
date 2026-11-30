@@ -4,13 +4,18 @@ import {
   CallToolRequestSchema,
   ErrorCode,
   InitializeRequestSchema,
+  ListResourcesRequestSchema,
   ListToolsRequestSchema,
   McpError,
+  ReadResourceRequestSchema,
+  type CallToolRequest,
   type CallToolResult,
   type ClientCapabilities,
   type InitializeRequest,
   type InitializeResult,
+  type ListToolsResult,
 } from "@modelcontextprotocol/sdk/types.js";
+import { ANSWER_TOOL, Cards, SHOW_TOOL, UI_EXTENSION, drawsCards } from "./card.js";
 import type { Config } from "./config.js";
 import { log } from "./log.js";
 import { isGatewayStatus, probeInstance, type InstanceProbe } from "./probe.js";
@@ -79,14 +84,14 @@ function snapshotNote(): string {
 }
 
 /** S3 and S4: the package's paragraph for a configured proxy with no session. */
-function signedOutInstructions(instance: string, probe: InstanceProbe, capabilities: ClientCapabilities | undefined): string {
+function signedOutInstructions(instance: string, probe: InstanceProbe, showsForm: boolean): string {
   const text =
     probe.kind === "bytebase"
       ? `Sign in to Bytebase at ${instance} in the browser window this server opens; the first tool call waits for the sign-in. ${snapshotNote()}`
       : probe.kind === "unreachable"
         ? `The Bytebase instance at ${instance} could not be reached (${probe.detail}). Its own tools are listed once it can be reached and you have signed in. ${snapshotNote()}`
         : `${instance} does not answer as a Bytebase instance (${probe.detail}). Check that BYTEBASE_URL is the instance's external URL (Settings > General > External URL). The tools listed are bytebase-mcp's snapshot and cannot run until it is.`;
-  return declaresForm(capabilities) ? text : `${text}\n\n${FORM_SENTENCE}`;
+  return showsForm ? text : `${text}\n\n${FORM_SENTENCE}`;
 }
 
 /** Rule 4: the instance refused a tool name the client got from the snapshot (D2). */
@@ -104,7 +109,10 @@ function unknownToolResult(name: string): CallToolResult {
 export function createServer(config: Config): { server: Server; upstream: () => Upstream | undefined } {
   const server = new Server(
     { name: "bytebase", title: "Bytebase", version: PACKAGE_VERSION },
-    { capabilities: { tools: { listChanged: true } } },
+    // Resources and the MCP Apps extension serve the confirmation card alone. They are declared
+    // here because the SDK takes handlers only for declared capabilities, and initialize removes
+    // them for a client that gets no card (D10).
+    { capabilities: { tools: { listChanged: true }, resources: {}, extensions: { [UI_EXTENSION]: {} } } },
   );
   // Requests to the client are numbered from 1: the SDK numbers from 0, and its
   // own cancellation handler ignores request ID 0 (`if (!requestId) return`), so a
@@ -114,13 +122,17 @@ export function createServer(config: Config): { server: Server; upstream: () => 
   // Whether the client may still hold the snapshot as its tool list (D2).
   let listedFromSession = false;
 
+  // Set at initialize, for a client that gets Bytebase's forms as a card (D10).
+  let cards: Cards | undefined;
+
   // Created at initialize: a sign-in belongs to the client application (D6).
   let upstream: Upstream | undefined;
   const upstreamFor = (url: URL): Upstream => {
     upstream ??= new Upstream({ ...config, url }, server.getClientVersion(), {
-      clientCapabilities: () => server.getClientCapabilities() ?? {},
+      // The card is this client's form, so the instance is told the client shows forms.
+      clientCapabilities: () => (cards ? { ...server.getClientCapabilities(), elicitation: { form: {} } } : (server.getClientCapabilities() ?? {})),
       // Bytebase decides how long a form stays up, and may withdraw it (D5).
-      onElicit: (params, signal) => server.elicitInput(params, { signal, timeout: NO_TIMEOUT_MS }),
+      onElicit: (params, signal) => (cards ? cards.onElicit(params, signal) : server.elicitInput(params, { signal, timeout: NO_TIMEOUT_MS })),
       onToolListChanged: () => void server.sendToolListChanged().catch(() => undefined),
     });
     return upstream;
@@ -138,7 +150,16 @@ export function createServer(config: Config): { server: Server; upstream: () => 
   // capabilities, with instructions for the state the proxy is in.
   const sdkInitialize = (server as unknown as { _oninitialize(request: InitializeRequest): Promise<InitializeResult> })._oninitialize.bind(server);
   server.setRequestHandler(InitializeRequestSchema, async (request) => {
-    const result = await sdkInitialize(request);
+    const declared = await sdkInitialize(request);
+    const capabilities = request.params.capabilities;
+    if (config.url && config.card && drawsCards(capabilities) && !declaresForm(capabilities)) cards = new Cards();
+    if (config.card) {
+      log(
+        `client ${request.params.clientInfo.name}: form elicitation ${declaresForm(capabilities) ? "declared" : "not declared"}, MCP Apps views ${drawsCards(capabilities) ? "declared" : "not declared"}; confirmations ${cards ? "show as a card" : declaresForm(capabilities) ? "show as the client's form" : "are asked in chat"}`,
+      );
+    }
+    const { resources: _resources, extensions: _extensions, ...withoutCard } = declared.capabilities;
+    const result = cards ? declared : { ...declared, capabilities: withoutCard };
     if (!config.url) {
       const snapshot = loadBundledTools();
       return { ...result, instructions: [NO_INSTANCE_NOTE, snapshot.instructions].filter((part) => part.trim().length > 0).join("\n\n") };
@@ -154,7 +175,7 @@ export function createServer(config: Config): { server: Server; upstream: () => 
       if (session) return { ...result, instructions: session.getInstructions() ?? "" };
     }
     const probe = await probing;
-    return { ...result, instructions: signedOutInstructions(config.url.toString().replace(/\/$/, ""), probe, request.params.capabilities) };
+    return { ...result, instructions: signedOutInstructions(config.url.toString().replace(/\/$/, ""), probe, declaresForm(capabilities) || Boolean(cards)) };
   });
 
   server.oninitialized = () => {
@@ -206,6 +227,9 @@ export function createServer(config: Config): { server: Server; upstream: () => 
     }
   }
 
+  /** Adds the card's two tools after the last of the instance's (D10). */
+  const withCardTools = (page: ListToolsResult): ListToolsResult => (cards && !page.nextCursor ? { ...page, tools: [...page.tools, ...cards.tools()] } : page);
+
   server.setRequestHandler(ListToolsRequestSchema, async (request) => {
     if (!config.url) return { tools: loadBundledTools().tools };
     // Until a session has answered, the snapshot, never an empty list, and
@@ -213,7 +237,7 @@ export function createServer(config: Config): { server: Server; upstream: () => 
     // when the session opens (D2). After that, a session dropped by an outage
     // is reopened here (D5), within a bound.
     const target = upstreamFor(config.url);
-    if (!target.session && !listedFromSession) return { tools: loadBundledTools().tools };
+    if (!target.session && !listedFromSession) return withCardTools({ tools: loadBundledTools().tools });
     // Only a wait spent reopening a dropped session ends in an announcement; a
     // slow answer on an open session changes nothing the client holds.
     const reopening = !target.session;
@@ -224,7 +248,7 @@ export function createServer(config: Config): { server: Server; upstream: () => 
           if (reopening) announceWhenOpen(target);
         }, `still connecting to ${config.url.toString().replace(/\/$/, "")}`);
       listedFromSession = true;
-      return page;
+      return withCardTools(page);
     } catch (err) {
       if (err instanceof McpError) throw err;
       // tools/list has no error result, so the reason goes in a JSON-RPC error (rule 4).
@@ -232,17 +256,14 @@ export function createServer(config: Config): { server: Server; upstream: () => 
     }
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
-    if (!config.url) {
-      return { isError: true, content: [{ type: "text", text: NO_INSTANCE_NOTE }] };
-    }
+  const forward = async (url: URL, params: CallToolRequest["params"], signal: AbortSignal): Promise<CallToolResult> => {
     try {
       const hadSession = Boolean(upstream?.session);
-      const result = await upstreamFor(config.url).callTool(request.params, extra.signal);
+      const result = await upstreamFor(url).callTool(params, signal);
       if (!hadSession && initialized) void server.sendToolListChanged().catch(() => undefined);
       // The one addition to a forwarded result (rule 4): the client keeps
       // instructions naming the old account until it reinitializes.
-      if (request.params.name === "reauthorize" && !result.isError) {
+      if (params.name === "reauthorize" && !result.isError) {
         return { ...result, content: [...result.content, { type: "text", text: REAUTHORIZE_NOTE }] };
       }
       return result;
@@ -250,12 +271,34 @@ export function createServer(config: Config): { server: Server; upstream: () => 
       if (err instanceof McpError) {
         // The Go SDK's refusal of a tool it does not serve (rule 4).
         if (!listedFromSession && err.code === ErrorCode.InvalidParams && /unknown tool/i.test(err.message)) {
-          return unknownToolResult(request.params.name);
+          return unknownToolResult(params.name);
         }
         throw err;
       }
       return { isError: true, content: [{ type: "text", text: `Bytebase MCP: ${describe(err)}` }] };
     }
+  };
+
+  server.setRequestHandler(CallToolRequestSchema, async (request, extra): Promise<CallToolResult> => {
+    if (!config.url) {
+      return { isError: true, content: [{ type: "text", text: NO_INSTANCE_NOTE }] };
+    }
+    const url = config.url;
+    if (!cards) return forward(url, request.params, extra.signal);
+    if (request.params.name === SHOW_TOOL) return cards.show(request.params.arguments);
+    if (request.params.name === ANSWER_TOOL) return cards.answer(request.params.arguments);
+    // A form parks the call: the client's call ends, and the instance's goes on until the card
+    // answers. The SDK aborts this signal only while the client's call is open.
+    return cards.start(() => forward(url, request.params, extra.signal));
+  });
+
+  // The card is not listed: hosts find it through show_confirmation_card's declaration, and a
+  // listed resource is one a user can attach to a chat.
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [] }));
+
+  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    if (cards?.serves(request.params.uri)) return cards.read(request.params.uri);
+    throw new McpError(-32002, `Resource not found: ${request.params.uri}`);
   });
 
   return { server, upstream: () => upstream };

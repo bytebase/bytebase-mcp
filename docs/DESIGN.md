@@ -158,6 +158,9 @@ forwards:
 | `elicitation/create` (a confirmation form) | Bytebase → client | None; Bytebase decides how long a form stays up (10 minutes, `confirmationLifetime` in `tool_confirm.go`) | Bytebase's is passed to the client, which takes the form down |
 | `tools/list_changed` | Bytebase → client | — (a notification) | — |
 
+Under D10 the proxy holds a form for its card and does not forward it. The row still holds: the
+proxy sets no deadline, and Bytebase's withdrawal closes the card.
+
 Bytebase sends no other request or notification during a call, so the table is complete; a new one
 is added here before it is forwarded. Any forwarded request, `tools/list` as well as `tools/call`,
 is resent only after an error showing the instance never received it (connection refused, 401,
@@ -255,6 +258,66 @@ switches accounts (log out, reconnect, sign in as the other account). It does no
 of the Bytebase console. `status` prints the instance, whether
 it answers as Bytebase, and the stored sign-ins by client, without signing in. `login` goes (D6); `whoami` becomes `status`, which needs no session.
 
+**D10 · Experimental: a client that draws views and shows no form answers Bytebase's form in a
+card.** Off unless `BYTEBASE_MCP_CARD=1`. Claude Desktop's Chat declares no form elicitation, so
+`query_database` runs a statement that may write without asking, and the tools that need a form
+(`decide_issue`, `administer_workspace`, `set_just_in_time_access`, the masking exemptions) refuse.
+Claude draws MCP Apps views (SEP-1865), so the proxy can draw Bytebase's form as one. With the
+switch on, this applies to a client whose `initialize` declares the `io.modelcontextprotocol/ui`
+extension with `text/html;profile=mcp-app` and declares no form elicitation. Every other client
+gets what it got before, and sees no new capability or tool.
+
+1. The proxy declares form elicitation to the instance, so the instance sends its forms, and
+   writes its instructions and results as for a client that shows them.
+2. A form parks its call. The client's `tools/call` ends with a result that tells the model to call
+   `show_confirmation_card` with the confirmation's id. The instance's call stays open.
+3. `show_confirmation_card` is the one tool with a view. Its result carries the form, and the host
+   draws the card from `ui://bytebase/confirmation-card-<suffix>.html`: the message, each field,
+   and Accept and Decline, as a client's own form would.
+4. The card sends the answer to `answer_confirmation_card`, which only a view may call
+   (`_meta.ui.visibility: ["app"]`). The proxy answers the instance's `elicitation/create` with it
+   and returns the parked call's result as that tool's result. The card shows the result, puts it
+   in the model's context, and sends a message that starts the model's next turn.
+
+Why it is built this way:
+
+- **The view is on a tool of its own.** The specification binds a view to a tool, not to a result,
+  so a view on `query_database` would draw on every read. Claude also tells the model not to repeat
+  the result of a tool that drew a view (reported on modelcontextprotocol/ext-apps#671), which
+  would cut a read's answer short.
+- **An answer needs the card's key.** The specification makes hiding `answer_confirmation_card`
+  from the model the host's job, and Claude does not document that it does. So the card's page
+  carries a key, new in each process, and the tool refuses an answer without it. The key is in no
+  tool list, result or instruction, and the card is not listed as a resource a user can attach.
+- **Each form belongs to the call it arrived in.** Bytebase sends a form on the stream of the call
+  it interrupts, so the proxy ties the two by the call's asynchronous context. Checked with two
+  calls at once against Bytebase's Go server (main, 2026-11-30). A form that arrives outside any
+  call is cancelled, and nothing runs.
+- **The package holds no rule about any tool.** Bytebase still decides when to ask and what the
+  form says, checks the signed state, and ends an unanswered form after 11 minutes. The proxy
+  draws whatever form arrives. A field it cannot draw leaves only Decline.
+
+A confirmation closes when it is answered, when Bytebase withdraws it, or when its call ends. A
+late click on a closed card reads why, and nothing runs.
+
+Not known, and what this experiment is for:
+
+- **Whether Claude Desktop draws a view from a local-command server.** Reports on ext-apps#671 say
+  it does not: the host never reads the view (2026-11-23, with the official PDF server). With the
+  switch on, the proxy's log says what the client declared at `initialize`, and says when the
+  client reads the card.
+- **Whether Claude keeps `answer_confirmation_card` from the model**, and whether it prompts the
+  user when the card calls it. Claude's documentation says a view's call to its own server shows
+  no prompt.
+- **A client that declares the form and never shows it** (Claude Desktop's Code tab and Cowork)
+  keeps the form it does not show. The proxy cannot tell it from a client that shows one.
+- **A model that does not call `show_confirmation_card`** leaves the form up until Bytebase ends
+  it. Nothing runs.
+
+`scripts/card-host.mjs` draws the card without Claude Desktop, with the MCP Apps SDK's host bridge
+and the content security policy the specification sets for a view that declares none
+(CONTRIBUTING.md).
+
 ## States
 
 A configured proxy decides its state at startup from two facts: whether a stored sign-in opens a
@@ -290,8 +353,8 @@ Rules that hold in every state:
    change until the client reinitializes (D4), so reconnecting is what replaces any that named the
    old account. The note claims nothing about what the client's instructions say: the proxy cannot
    know whether they named an account (older Bytebase releases send none).
-5. Elicitation is declared to the instance only if the client declared it; requests are forwarded
-   with `server.elicitInput`.
+5. Elicitation is declared to the instance only if the client declared it, or gets its forms as a
+   card (D10). A declared client's requests are forwarded with `server.elicitInput`.
 6. Diagnostics go to stderr; stdout is the transport.
 
 If sign-in fails because the instance's protected-resource document names another URL, the error

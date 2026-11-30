@@ -22,7 +22,8 @@ than a minute on purpose.
 
 Each level catches what the one before cannot.
 
-1. **`npm test`**: every state, sign-in, the token lock, paging and recovery, against the fake.
+1. **`npm test`**: every state, sign-in, the token lock, paging, recovery and the confirmation card,
+   against the fake.
 2. **The directory view**: what an MCP directory sees with no instance configured. Open it in the
    MCP Inspector:
 
@@ -47,6 +48,31 @@ Each level catches what the one before cannot.
    ```
 
 4. **A real client**, from a packed tarball, as users will run it (below).
+
+## The confirmation card
+
+`BYTEBASE_MCP_CARD=1` shows Bytebase's forms as a card in a client that draws MCP Apps views and
+shows no form (docs/DESIGN.md, D10). `test/card.test.mjs` covers the server's side against the
+fake. Two more checks cover what it cannot:
+
+- **The card itself, without Claude Desktop.** The preview host starts the built server as such a
+  client, and serves a page that draws the card with the MCP Apps SDK's own host bridge, under the
+  content security policy the specification sets for a view that declares none. The page plays the
+  model too: call a tool that Bytebase stops to confirm, and the card appears.
+
+  ```bash
+  npm run build
+  BYTEBASE_URL=http://localhost:8080 BYTEBASE_MCP_HOME="$(mktemp -d)" node scripts/card-host.mjs
+  # open http://127.0.0.1:6280, pick query_database, and send for example
+  # {"database": "<a database>", "statement": "UPDATE <a table> SET <a column> = <a column> WHERE 1 = 0"}
+  ```
+
+- **Claude Desktop.** Use the tarball entry below with `"BYTEBASE_MCP_CARD": "1"` in its `env`,
+  quit and reopen Claude Desktop, and ask in a chat for a change that Bytebase confirms. The log
+  lines in the README's Claude Desktop section say how far it got. Check three things: the card
+  appears, a click on it runs the request with no further prompt, and Claude cannot answer for you
+  (ask it to call `answer_confirmation_card`; it should have no such tool, and a call without the
+  card's key is refused and logged either way).
 
 ## A Bytebase to sign in to
 
@@ -142,6 +168,9 @@ The automated tests do not cover these:
       still be answered, and the answer reaches Bytebase.
 - [ ] In Claude Desktop, from a signed-out start through the config file: a Code-tab session lists
       Bytebase's tools, the sign-in opens one browser tab, and Chat and the Code tab share it.
+- [ ] With `BYTEBASE_MCP_CARD=1`, the card in the preview host (`scripts/card-host.mjs`) against
+      a real instance: Run now runs the statement, Decline runs nothing, and a card left for more
+      than 11 minutes says it is closed.
 - [ ] Clients not yet exercised: Cursor, Windsurf. Windows has never been run.
 
 ## Keeping the snapshot current

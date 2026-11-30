@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bytebase confirmation</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: var(--color-background-primary, light-dark(#ffffff, #1f1e1d));
+  --panel: var(--color-background-secondary, light-dark(#f5f4ef, #2a2927));
+  --ink: var(--color-text-primary, light-dark(#141413, #f0eee6));
+  --mute: var(--color-text-secondary, light-dark(#5e5d59, #b0aea5));
+  --line: var(--color-border-primary, light-dark(#d9d7ce, #45443f));
+  --bad: var(--color-text-danger, light-dark(#b3261e, #ff8a80));
+  --radius: var(--border-radius-md, 8px);
+  --mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; padding: 14px 16px; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--font-sans, system-ui, -apple-system, sans-serif); }
+[hidden] { display: none !important; }
+h1 { font-size: 13px; font-weight: 600; margin: 0 0 8px; color: var(--mute); }
+.message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 12px; }
+fieldset { border: 0; margin: 0 0 12px; padding: 0; }
+legend { padding: 0; font-weight: 600; margin-bottom: 6px; }
+label.option { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; cursor: pointer; }
+label.option input { margin-top: 3px; }
+.field { display: grid; gap: 4px; margin: 0 0 12px; }
+.field input[type=text], .field input[type=number] { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; }
+.description { color: var(--mute); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
+.description.code, .outcome pre { font-family: var(--mono); font-size: 13px; color: var(--ink); background: var(--panel); border-radius: var(--radius); padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+button { font: inherit; font-weight: 500; border-radius: var(--radius); padding: 7px 14px; min-height: 36px; cursor: pointer; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+button.primary { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+button:disabled { opacity: .55; cursor: default; }
+.outcome p { margin: 0; }
+.outcome.bad p:first-child { color: var(--bad); }
+.note { color: var(--mute); font-size: 13px; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<h1>Bytebase confirmation</h1>
+<div id="waiting" class="note">Loading the confirmation…</div>
+<form id="form" hidden>
+  <p id="message" class="message"></p>
+  <div id="fields"></div>
+  <div class="actions">
+    <button id="accept" class="primary" type="submit">Accept</button>
+    <button id="decline" type="button">Decline</button>
+  </div>
+</form>
+<div id="outcome" class="outcome" hidden>
+  <p id="outcome-line"></p>
+  <pre id="outcome-text" hidden></pre>
+  <p id="outcome-note" class="note" hidden></p>
+</div>
+<script>window.BYTEBASE_CARD_KEY = "__BYTEBASE_CARD_KEY__";</script>
+<script>/*CARD_SCRIPT*/</script>
+</body>
+</html>

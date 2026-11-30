@@ -10,6 +10,8 @@ export interface Config {
   callbackPort: number;
   /** Whether to open the sign-in URL in a browser (otherwise print it). */
   openBrowser: boolean;
+  /** Whether a client that draws MCP Apps views and shows no form gets Bytebase's forms as a card (docs/DESIGN.md, D10). */
+  card: boolean;
 }
 
 export const DEFAULT_CALLBACK_PORT = 51789;
@@ -60,6 +62,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, urlOverride?: s
     callbackPort = parsed;
   }
   const noBrowser = env.BYTEBASE_MCP_NO_BROWSER;
-  const openBrowser = !(noBrowser && noBrowser !== "0" && noBrowser.toLowerCase() !== "false");
-  return { url, home, callbackPort, openBrowser };
+  const openBrowser = !isSet(noBrowser);
+  return { url, home, callbackPort, openBrowser, card: isSet(env.BYTEBASE_MCP_CARD) };
+}
+
+/** Whether an on/off environment variable is on: set, and neither "0" nor "false". */
+function isSet(value: string | undefined): boolean {
+  return value !== undefined && value !== "" && value !== "0" && value.toLowerCase() !== "false";
 }

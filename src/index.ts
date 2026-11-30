@@ -26,6 +26,7 @@ Environment:
   BYTEBASE_MCP_HOME            Sign-in directory (default ~/.bytebase-mcp)
   BYTEBASE_MCP_CALLBACK_PORT   Loopback port for the OAuth redirect (default 51789)
   BYTEBASE_MCP_NO_BROWSER=1    Print the sign-in URL instead of opening a browser
+  BYTEBASE_MCP_CARD=1          Experimental: show confirmations as a card where the client draws MCP Apps views
 
 Docs: https://docs.bytebase.com/integrations/mcp
 `;
