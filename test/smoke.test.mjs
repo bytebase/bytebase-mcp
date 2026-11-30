@@ -50,7 +50,7 @@ test("S1: with no URL, lists the snapshot, runs nothing, and says no instance is
   assert.match(result.content[0].text, /BYTEBASE_URL/);
 });
 
-test("S3: a configured Bytebase instance without a session lists nothing and says to sign in", async (t) => {
+test("S3: a configured Bytebase instance without a session lists the snapshot and says to sign in", async (t) => {
   const bytebase = await startFakeBytebase();
   t.after(() => bytebase.close());
 
@@ -58,19 +58,25 @@ test("S3: a configured Bytebase instance without a session lists nothing and say
   t.after(() => formless.close());
   const instructions = formless.getInstructions() ?? "";
   assert.match(instructions, /sign in/i);
+  assert.match(instructions, new RegExp(`snapshot of Bytebase ${snapshot.bytebaseVersion.replace(/\./g, "\\.")}`), "says the list is the snapshot");
   assert.match(instructions, /confirmation form/, "a client without forms gets the package's form sentence");
-  assert.deepEqual((await formless.listTools()).tools, [], "a configured proxy never lists the snapshot");
+  assert.deepEqual(
+    (await formless.listTools()).tools.map((tool) => tool.name),
+    snapshot.tools.map((tool) => tool.name),
+    "never an empty first list, which Claude Desktop's Code and Cowork process drops",
+  );
 
   const withForm = await connect({ BYTEBASE_URL: bytebase.url }, { form: true });
   t.after(() => withForm.close());
   assert.ok(!(withForm.getInstructions() ?? "").includes("confirmation form"));
 });
 
-test("S4: an unreachable instance and a server that is not Bytebase each say so and list nothing", async (t) => {
+test("S4: an unreachable instance and a server that is not Bytebase each say so and list the snapshot", async (t) => {
+  const snapshotNames = snapshot.tools.map((tool) => tool.name);
   const unreachable = await connect({ BYTEBASE_URL: "http://127.0.0.1:9" });
   t.after(() => unreachable.close());
   assert.match(unreachable.getInstructions() ?? "", /could not be reached/);
-  assert.deepEqual((await unreachable.listTools()).tools, []);
+  assert.deepEqual((await unreachable.listTools()).tools.map((tool) => tool.name), snapshotNames);
 
   const other = await startFakeBytebase({ resourceMetadata: false });
   t.after(() => other.close());
@@ -79,5 +85,5 @@ test("S4: an unreachable instance and a server that is not Bytebase each say so 
   const instructions = notBytebase.getInstructions() ?? "";
   assert.match(instructions, /does not answer as a Bytebase instance/);
   assert.match(instructions, /external URL/);
-  assert.deepEqual((await notBytebase.listTools()).tools, []);
+  assert.deepEqual((await notBytebase.listTools()).tools.map((tool) => tool.name), snapshotNames);
 });

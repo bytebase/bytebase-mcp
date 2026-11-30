@@ -12,6 +12,8 @@ import { ElicitRequestSchema, ToolListChangedNotificationSchema } from "@modelco
 import { completeSignIn, startFakeBytebase, SESSION_INSTRUCTIONS } from "./fake-upstream.mjs";
 
 const entry = path.join(import.meta.dirname, "..", "dist", "index.js");
+const snapshot = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "src", "tools.json"), "utf8"));
+const snapshotNames = snapshot.tools.map((tool) => tool.name);
 let nextPort = 52100 + Math.floor(Math.random() * 500);
 
 function freshHome() {
@@ -74,8 +76,8 @@ test("D5/D6: the first tool call signs in as the real client, then runs", async 
 });
 
 /** Signs one proxy in and closes it, leaving a stored sign-in for the client in `home`. */
-async function signInOnce(bytebase, home, port) {
-  const proxy = await connect({ url: bytebase.url, home, port });
+async function signInOnce(bytebase, home, port, clientName) {
+  const proxy = await connect({ url: bytebase.url, home, port, clientName });
   const call = proxy.client.callTool({ name: "get_schema", arguments: {} });
   await completeSignIn(await proxy.nextSignIn());
   await call;
@@ -96,6 +98,22 @@ test("S2: a stored sign-in opens the session at initialize and passes its instru
   assert.equal(result.content[0].text, "ran query_database");
   assert.equal(bytebase.registrations.length, 1, "the stored registration is reused");
   assert.equal(proxy.signIns.length, 0);
+});
+
+test("D6: Claude Desktop's Code and Cowork process starts with Chat's sign-in and lists tools at once", async (t) => {
+  const bytebase = await startFakeBytebase();
+  t.after(() => bytebase.close());
+  const home = freshHome();
+  const port = nextPort++;
+  await signInOnce(bytebase, home, port, "claude-ai");
+
+  const proxy = await connect({ url: bytebase.url, home, port, clientName: "local-agent-mode-Bytebase" });
+  t.after(() => proxy.client.close());
+  const { tools } = await proxy.client.listTools();
+  assert.ok(tools.length > 0, "the first tools/list is not empty, so Desktop keeps the server");
+  assert.equal(proxy.signIns.length, 0, "no second sign-in");
+  assert.deepEqual(bytebase.registrations.map((r) => r.client_name), ["Claude via Bytebase MCP"]);
+  assert.equal(bytebase.initializes.at(-1).clientInfo.name, "local-agent-mode-Bytebase", "the real clientInfo still reaches the instance");
 });
 
 test("D7: two processes refreshing at once send one refresh", async (t) => {
@@ -141,12 +159,12 @@ test("D7: two processes signing in for the first time register once and sign in 
   assert.equal(first.signIns.length + second.signIns.length, 0, "no sign-in URL was printed besides the one used");
 });
 
-test("S3: a configured proxy signs in after initialize and announces its instance's tools", async (t) => {
+test("S3: a configured proxy lists the snapshot, signs in after initialize and announces its instance's tools", async (t) => {
   const bytebase = await startFakeBytebase();
   t.after(() => bytebase.close());
   const proxy = await connect({ url: bytebase.url, home: freshHome(), port: nextPort++ });
   t.after(() => proxy.client.close());
-  assert.deepEqual((await proxy.client.listTools()).tools, []);
+  assert.deepEqual((await proxy.client.listTools()).tools.map((tool) => tool.name), snapshotNames);
 
   const announced = new Promise((resolve) => proxy.client.setNotificationHandler(ToolListChangedNotificationSchema, resolve));
   await completeSignIn(await proxy.nextSignIn());
@@ -155,6 +173,42 @@ test("S3: a configured proxy signs in after initialize and announces its instanc
     (await proxy.client.listTools()).tools.map((tool) => tool.name),
     ["query_database", "get_schema"],
   );
+});
+
+test("D2: a client that never re-lists signs in on its first call to a snapshot tool, and the call runs", async (t) => {
+  const bytebase = await startFakeBytebase();
+  t.after(() => bytebase.close());
+  // As Claude Desktop's Code and Cowork process: one tools/list, no re-list after tools/list_changed.
+  const proxy = await connect({ url: bytebase.url, home: freshHome(), port: nextPort++, clientName: "local-agent-mode-Bytebase" });
+  t.after(() => proxy.client.close());
+  const listed = (await proxy.client.listTools()).tools.map((tool) => tool.name);
+  assert.ok(listed.includes("query_database"), "the snapshot names a tool the instance serves");
+
+  const call = proxy.client.callTool({ name: "query_database", arguments: {} });
+  await completeSignIn(await proxy.nextSignIn());
+  assert.equal((await call).content[0].text, "ran query_database");
+  assert.equal(proxy.signIns.length, 0, "one sign-in");
+});
+
+test("rule 4: a snapshot tool the instance does not serve gets an error result naming the snapshot", async (t) => {
+  const bytebase = await startFakeBytebase();
+  t.after(() => bytebase.close());
+  const proxy = await connect({ url: bytebase.url, home: freshHome(), port: nextPort++ });
+  t.after(() => proxy.client.close());
+  const missing = snapshotNames.find((name) => !["query_database", "get_schema"].includes(name));
+  assert.ok((await proxy.client.listTools()).tools.some((tool) => tool.name === missing));
+
+  const call = proxy.client.callTool({ name: missing, arguments: {} });
+  await completeSignIn(await proxy.nextSignIn());
+  const result = await call;
+  assert.equal(result.isError, true);
+  assert.match(result.content[0].text, new RegExp(`no tool named "${missing}"`));
+  assert.match(result.content[0].text, new RegExp(`snapshot of Bytebase ${snapshot.bytebaseVersion.replace(/\./g, "\\.")}`));
+  assert.match(result.content[0].text, /Reconnect this MCP server/);
+
+  // Once the client holds the instance's own list, the instance's refusal passes through.
+  assert.deepEqual((await proxy.client.listTools()).tools.map((tool) => tool.name), ["query_database", "get_schema"]);
+  await assert.rejects(proxy.client.callTool({ name: missing, arguments: {} }), /unknown tool/);
 });
 
 test("D5: a call cancelled while sign-in is pending is never sent", async (t) => {
@@ -395,7 +449,7 @@ test("D2: tools/list never waits on a sign-in in progress", async (t) => {
   t.after(() => proxy.client.close());
 
   const started = Date.now();
-  assert.deepEqual((await proxy.client.listTools()).tools, [], "no session yet, so nothing to list");
+  assert.deepEqual((await proxy.client.listTools()).tools.map((tool) => tool.name), snapshotNames, "no session yet, so the snapshot");
   assert.ok(Date.now() - started < 3000, "answered without waiting for the opening");
 
   const announced = new Promise((resolve) => proxy.client.setNotificationHandler(ToolListChangedNotificationSchema, resolve));

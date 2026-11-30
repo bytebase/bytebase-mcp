@@ -74,21 +74,32 @@ function declaresForm(capabilities: ClientCapabilities | undefined): boolean {
   return Boolean(elicitation.form) || !elicitation.url;
 }
 
+function snapshotNote(): string {
+  return `Until then, the tools listed are bytebase-mcp's snapshot of Bytebase ${loadBundledTools().bytebaseVersion}, which may differ from the instance's own.`;
+}
+
 /** S3 and S4: the package's paragraph for a configured proxy with no session. */
 function signedOutInstructions(instance: string, probe: InstanceProbe, capabilities: ClientCapabilities | undefined): string {
   const text =
     probe.kind === "bytebase"
-      ? `Sign in to Bytebase at ${instance} in the browser window this server opens. Its tools appear once you have signed in.`
+      ? `Sign in to Bytebase at ${instance} in the browser window this server opens; the first tool call waits for the sign-in. ${snapshotNote()}`
       : probe.kind === "unreachable"
-        ? `The Bytebase instance at ${instance} could not be reached (${probe.detail}). Its tools appear once it can be reached and you have signed in.`
-        : `${instance} does not answer as a Bytebase instance (${probe.detail}). Check that BYTEBASE_URL is the instance's external URL (Settings > General > External URL).`;
+        ? `The Bytebase instance at ${instance} could not be reached (${probe.detail}). Its own tools are listed once it can be reached and you have signed in. ${snapshotNote()}`
+        : `${instance} does not answer as a Bytebase instance (${probe.detail}). Check that BYTEBASE_URL is the instance's external URL (Settings > General > External URL). The tools listed are bytebase-mcp's snapshot and cannot run until it is.`;
   return declaresForm(capabilities) ? text : `${text}\n\n${FORM_SENTENCE}`;
+}
+
+/** Rule 4: the instance refused a tool name the client got from the snapshot (D2). */
+function unknownToolResult(name: string): CallToolResult {
+  const text = `Bytebase MCP: this Bytebase instance has no tool named "${name}". The tool list came from bytebase-mcp's snapshot of Bytebase ${loadBundledTools().bytebaseVersion}, listed before you signed in. Reconnect this MCP server to get the instance's own tools.`;
+  return { isError: true, content: [{ type: "text", text }] };
 }
 
 /**
  * Builds the stdio MCP server. Without a URL it lists the bundled snapshot,
- * for directory listings, and runs nothing; with one it lists only what the
- * instance serves once a session is open (docs/DESIGN.md, D2).
+ * for directory listings, and runs nothing. With one it lists the snapshot
+ * until a session has answered tools/list, then only what the instance serves
+ * (docs/DESIGN.md, D2).
  */
 export function createServer(config: Config): { server: Server; upstream: () => Upstream | undefined } {
   const server = new Server(
@@ -100,6 +111,8 @@ export function createServer(config: Config): { server: Server; upstream: () => 
   // client on this SDK would keep the first withdrawn form up (D5).
   (server as unknown as { _requestMessageId: number })._requestMessageId = 1;
   let initialized = false;
+  // Whether the client may still hold the snapshot as its tool list (D2).
+  let listedFromSession = false;
 
   // Created at initialize: a sign-in belongs to the client application (D6).
   let upstream: Upstream | undefined;
@@ -146,7 +159,7 @@ export function createServer(config: Config): { server: Server; upstream: () => 
 
   server.oninitialized = () => {
     initialized = true;
-    // A configured proxy without a session has no tools to offer, so it signs in now (D5).
+    // A configured proxy without a session can only list the snapshot, so it signs in now (D5).
     if (!config.url || upstream?.session) return;
     void signInWhenReachable(config.url);
   };
@@ -195,21 +208,23 @@ export function createServer(config: Config): { server: Server; upstream: () => 
 
   server.setRequestHandler(ListToolsRequestSchema, async (request) => {
     if (!config.url) return { tools: loadBundledTools().tools };
-    // Without a session there is nothing to list yet (D2), and tools/list never
-    // waits on a sign-in: the tools are announced when the session opens. With
-    // a stored sign-in and no sign-in under way, a session dropped by an outage
+    // Until a session has answered, the snapshot, never an empty list, and
+    // tools/list never waits on a sign-in: the instance's tools are announced
+    // when the session opens (D2). After that, a session dropped by an outage
     // is reopened here (D5), within a bound.
     const target = upstreamFor(config.url);
-    if (!target.session && (target.signingIn || !target.provider.hasStoredSignIn())) return { tools: [] };
+    if (!target.session && !listedFromSession) return { tools: loadBundledTools().tools };
     // Only a wait spent reopening a dropped session ends in an announcement; a
     // slow answer on an open session changes nothing the client holds.
     const reopening = !target.session;
     try {
-      return await withinBound((signal) => target.listTools(request.params?.cursor, signal), LIST_BOUND_MS,
+      const page = await withinBound((signal) => target.listTools(request.params?.cursor, signal), LIST_BOUND_MS,
         // The reconnect carries on; when it opens, the client is told to list again.
         () => {
           if (reopening) announceWhenOpen(target);
         }, `still connecting to ${config.url.toString().replace(/\/$/, "")}`);
+      listedFromSession = true;
+      return page;
     } catch (err) {
       if (err instanceof McpError) throw err;
       // tools/list has no error result, so the reason goes in a JSON-RPC error (rule 4).
@@ -232,7 +247,13 @@ export function createServer(config: Config): { server: Server; upstream: () => 
       }
       return result;
     } catch (err) {
-      if (err instanceof McpError) throw err;
+      if (err instanceof McpError) {
+        // The Go SDK's refusal of a tool it does not serve (rule 4).
+        if (!listedFromSession && err.code === ErrorCode.InvalidParams && /unknown tool/i.test(err.message)) {
+          return unknownToolResult(request.params.name);
+        }
+        throw err;
+      }
       return { isError: true, content: [{ type: "text", text: `Bytebase MCP: ${describe(err)}` }] };
     }
   });

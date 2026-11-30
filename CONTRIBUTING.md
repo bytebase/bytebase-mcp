@@ -39,8 +39,8 @@ Each level catches what the one before cannot.
    It lists the bundled snapshot (`src/tools.json`), and every tool call answers that
    `BYTEBASE_URL` is not set.
 3. **A real instance**: `scripts/check-live.mjs` starts the server as a client would, lists tools,
-   and runs two read-only calls. Signed out, the first list is empty and the browser sign-in opens
-   as soon as the server starts; the first call waits for it.
+   and runs two read-only calls. Signed out, the first list is the bundled snapshot and the browser
+   sign-in opens as soon as the server starts; the first call waits for it.
 
    ```bash
    BYTEBASE_URL=http://localhost:8080 BYTEBASE_MCP_HOME="$(mktemp -d)" node scripts/check-live.mjs
@@ -140,13 +140,16 @@ The automated tests do not cover these:
       must honor `tools/list_changed`).
 - [ ] A confirmation form (for example approving an issue) left open for more than a minute can
       still be answered, and the answer reaches Bytebase.
-- [ ] Clients not yet exercised: Cursor, Claude Desktop, Windsurf. Windows has never been run.
+- [ ] In Claude Desktop, from a signed-out start through the config file: a Code-tab session lists
+      Bytebase's tools, the sign-in opens one browser tab, and Chat and the Code tab share it.
+- [ ] Clients not yet exercised: Cursor, Windsurf. Windows has never been run.
 
 ## Keeping the snapshot current
 
-`src/tools.json` is the tool list MCP directories see before an instance is configured; a
-configured server never reads it. Before a release, regenerate it from an instance on the latest
-Bytebase release, never a development build, so directories list no tool users cannot get yet:
+`src/tools.json` is the tool list MCP directories see before an instance is configured, and the
+list a configured server offers until its session opens. Before a release, regenerate it from an
+instance on the latest Bytebase release, never a development build, so no one is shown a tool
+users cannot get yet:
 
 ```bash
 npm run build
