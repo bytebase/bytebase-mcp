@@ -1,6 +1,6 @@
 {
   "name": "@bytebase/bytebase-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "mcpName": "io.github.bytebase/bytebase-mcp",
   "description": "Official MCP server package for Bytebase. Reads the tool list from your Bytebase instance and forwards every call to its OAuth-protected /mcp endpoint.",
   "repository": {

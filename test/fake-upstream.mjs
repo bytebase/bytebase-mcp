@@ -142,6 +142,12 @@ export async function startFakeBytebase({ resourceMetadata = true, pageSize = 0,
         if (message.method === "tools/call") {
           toolCalls.push(message.params);
           if (state.callDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, state.callDelayMs));
+          // Bytebase's Go SDK refuses a tool it does not serve with this JSON-RPC error (server.go).
+          const served = [...FAKE_TOOLS.tools.map((tool) => tool.name), ...(reauthorizeTool ? ["reauthorize"] : []), ...(streamed ? ["confirm_change"] : [])];
+          if (!served.includes(message.params?.name)) {
+            json(res, 200, { jsonrpc: "2.0", id: message.id, error: { code: -32602, message: `unknown tool "${message.params?.name}"` } });
+            return;
+          }
         }
         if (message.method === "tools/list") {
           toolLists.push(message.params);

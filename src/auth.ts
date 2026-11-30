@@ -28,8 +28,12 @@ export interface ClientIdentity {
   clientName: string;
 }
 
+/** Claude Desktop's Chat process and its Code-tab and Cowork process share one sign-in (D6). */
+const CLAUDE_DESKTOP: ClientIdentity = { key: "claude-ai", clientName: "Claude via Bytebase MCP" };
+
 export function clientIdentity(info: Implementation | undefined): ClientIdentity {
   const name = info?.name?.trim() || "unknown-client";
+  if (name === "claude-ai" || name.startsWith("local-agent-mode-")) return CLAUDE_DESKTOP;
   const label = info?.title?.trim() || name;
   return {
     key: name.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 100),

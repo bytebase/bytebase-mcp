@@ -8,12 +8,12 @@
     "source": "github"
   },
   "websiteUrl": "https://docs.bytebase.com/integrations/mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@bytebase/bytebase-mcp",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "transport": {
         "type": "stdio"
       },

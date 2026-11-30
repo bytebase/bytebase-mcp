@@ -1,6 +1,22 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadConfig, mcpEndpoint, parseBytebaseUrl } from "../dist/config.js";
+import { clientIdentity } from "../dist/auth.js";
+
+test("D6: clientIdentity maps Claude Desktop's client names to one sign-in", () => {
+  const desktop = { key: "claude-ai", clientName: "Claude via Bytebase MCP" };
+  assert.deepEqual(clientIdentity({ name: "claude-ai", version: "1" }), desktop, "Chat");
+  assert.deepEqual(clientIdentity({ name: "local-agent-mode-Bytebase", version: "1" }), desktop, "Code tab and Cowork");
+  assert.deepEqual(clientIdentity({ name: "local-agent-mode-bytebase-dev", version: "1" }), desktop, "any server name");
+  assert.deepEqual(
+    clientIdentity({ name: "Bytebase-era-probe", version: "1" }),
+    { key: "Bytebase-era-probe", clientName: "Bytebase-era-probe via Bytebase MCP" },
+    "the startup probe keeps its own",
+  );
+  assert.deepEqual(clientIdentity({ name: "cursor-vscode", title: "Cursor", version: "1" }), { key: "cursor-vscode", clientName: "Cursor via Bytebase MCP" });
+  assert.deepEqual(clientIdentity({ name: "my agent/1", version: "1" }), { key: "my_agent_1", clientName: "my agent/1 via Bytebase MCP" });
+  assert.equal(clientIdentity(undefined).key, "unknown-client");
+});
 
 test("parseBytebaseUrl normalizes trailing slash and /mcp", () => {
   for (const raw of ["https://bb.example.com", "https://bb.example.com/", "https://bb.example.com/mcp", "https://bb.example.com/mcp/", "bb.example.com"]) {

@@ -1,13 +1,13 @@
 # Design: a proxy that gets Bytebase's tools from the instance
 
-Status: proposal (revision 2) · 2026-11-22 · Linear BYT-10055
+Status: proposal (revision 3) · 2026-11-24 · Linear BYT-10055, BYT-10611
 
 This package lets MCP directories and local-command clients use the MCP server built into every
-Bytebase instance. **A configured proxy gets every tool and instruction from its Bytebase
-instance, after sign-in. A snapshot of the tool list ships in the package for one purpose,
-letting MCP directories list Bytebase when no instance is configured, and a configured proxy never
-reads it.** This file replaces the first version's design notes (2026-11-16); the last sections
-say what was kept and what changed.
+Bytebase instance. **Once signed in, a configured proxy gets every tool and instruction from its
+Bytebase instance. A snapshot of the tool list ships in the package. It lets MCP directories list
+Bytebase when no instance is configured, and it is the tool list a configured proxy offers until
+its session opens.** This file replaces the first version's design notes (2026-11-16); the last
+sections say what was kept and what changed.
 
 ## Problem
 
@@ -30,9 +30,9 @@ Users saw tools their instance did not have.
 
 ## Principle
 
-> Users see only what their instance serves. The package adds transport, sign-in, the words for
-> its own states, and a tool-list snapshot used only for directory listings. The one Bytebase rule
-> it copies is when the form paragraph applies (D4).
+> Signed-in users see only what their instance serves. The package adds transport, sign-in, the
+> words for its own states, and a tool-list snapshot for directory listings and for the time before
+> a session opens. The one Bytebase rule it copies is when the form paragraph applies (D4).
 
 ## Approaches weighed
 
@@ -51,8 +51,16 @@ route on every instance.
 **D. No list before sign-in at all.** Simplest. Glama still lists the package, but with no tools
 and no quality grade: sign-in-first bridges such as a fork of `mcp-remote` show "Not graded" there.
 
-**E. Snapshot for directories, instance for users (chosen).** Directories get the snapshot; users
-never do. Drift can only age the directory listing, and a release refreshes it.
+**E. Snapshot for directories, instance for users.** Directories get the snapshot; users never
+do, so a configured proxy lists nothing until its session opens and then sends
+`tools/list_changed`. Chosen in revision 2, replaced by F: Claude Desktop's Code and Cowork process
+reads the list once, drops a server whose list is empty, and ignores `tools/list_changed`
+(BYT-10611), so those sessions never got Bytebase's tools after a signed-out start.
+
+**F. Snapshot until the session opens, instance after (chosen).** As E, except a configured
+proxy without a session lists the snapshot instead of nothing. Users can see drift, but only between
+a signed-out start and the session opening, or until a client that ignores `tools/list_changed`
+reconnects (D2).
 
 Prior art for the user side is `mcp-remote` (geelen/mcp-remote): it signs in before it connects,
 then passes `initialize`, `tools/list` and everything else through. Signing in before answering
@@ -74,26 +82,40 @@ server, with a fresh `initialize`, so one process never changes state between un
 configured. Rejected: asking for the URL with form elicitation at first use. Few clients support it, and the
 client config already has an `env` block. It can come later.
 
-**D2 · Where `tools/list` comes from depends on configuration, not on sign-in.**
+**D2 · `tools/list` comes from the session once one has answered it, and from the snapshot
+before.**
 
 - No URL configured: the snapshot (D3), in one page.
 - URL configured, session open: the session's `tools/list`. The client's `cursor` is passed to the
   instance and the instance's `nextCursor` back, so the instance pages its own list.
-- URL configured, no session yet: an empty list. When a session opens, the proxy sends
-  `tools/list_changed`; afterwards it forwards the instance's own.
+- URL configured, and no `tools/list` answered from a session yet in this process: the snapshot, in
+  one page. When the session opens, the proxy sends `tools/list_changed`; afterwards it forwards
+  the instance's own.
+- URL configured, and a session answered before but has since dropped: reopened within a bound
+  (D5), then a JSON-RPC error. The client already holds the instance's list, and the snapshot would
+  replace it with an older one.
 
-Keying on sign-in instead would show the snapshot to a configured user before they sign in, which
-is the drift this design removes.
+A first list must not be empty. Claude Desktop's Code and Cowork process calls `tools/list` once
+when it connects, drops a server whose list is empty, and never handles `tools/list_changed`, and
+one connection serves all of those sessions. An empty first list hides Bytebase from them until
+Desktop reconnects. The snapshot keeps the server, and the first tool call signs in (D5).
 
-**D3 · The snapshot is generated from an instance and used only when no URL is configured.**
+Drift is the cost (D3). A client that honors `tools/list_changed` sees the snapshot only until its
+session opens. One that ignores it keeps the snapshot until it reconnects. A start with a stored
+sign-in opens the session inside `initialize` (D4) and never shows it. A call to a snapshot tool the
+instance does not serve gets an error result that says so (rule 4).
+
+**D3 · The snapshot is generated from an instance and used until a session answers.**
 `src/tools.json` holds `bytebaseVersion`, `generatedAt`, `instructions` and `tools`.
 `npm run sync-tools` regenerates it before a release, against an instance on the latest Bytebase
 release, never a development build, so a directory lists no tool that users cannot get yet:
 it signs in as the package does, reads every page of `tools/list`, and strips the per-session parts
 of the instructions (the account line, and the paragraph Bytebase adds for clients without forms).
-The README's tools table is rendered from it and labeled as a snapshot. A stale snapshot only ages
-the directory listing, so a manual sync per release is enough; nothing checks it in CI, because
-that would need an instance.
+The README's tools table is rendered from it and labeled as a snapshot. A configured user sees
+it until their session opens (D2), so an instance older than the snapshot's release shows tools it
+lacks, and a newer one is missing its newest tools until then. A sync before each package release
+keeps that gap to the instance's own age. Nothing checks it in CI, because that would need an
+instance.
 
 **D4 · The initialize instructions are fixed when the client initializes.** MCP has no
 notification for changed instructions, so the proxy decides once, from its state at `initialize`
@@ -105,7 +127,8 @@ notification for changed instructions, so the proxy decides once, from its state
   the instance writes the per-session account line and the form paragraph as for a direct
   connection.
 - Configured, no session (S3, S4): one fixed paragraph from the package that names the state and
-  what happens next. For a client whose elicitation capability is absent or names `url` without
+  what happens next, and says the listed tools are the package's snapshot until the session opens
+  (D2). For a client whose elicitation capability is absent or names `url` without
   `form`, it ends with the package's one-sentence version of the form paragraph (before running a
   statement that may write, show it to the user and ask them to confirm), because the instance's
   text cannot be read before sign-in. The rule copies the instance's own
@@ -115,10 +138,10 @@ Opening the session and probing the instance are bounded at 5 seconds in total, 
 startup timeout is not hit.
 
 **D5 · A configured proxy signs in right after the client initializes.** Without a session it
-has no tools to offer, so the sign-in starts after the client's `initialized` notification, and a
-tool call made before it finishes waits for it. A sign-in that fails or times out is not restarted
-on its own, so a user who ignores it is not sent repeated browser tabs; a client restart starts it
-again. When the instance cannot be reached (unreachable, as defined under States), opening the session is retried up to 10 times, waiting 1
+can only list the snapshot, so the sign-in starts after the client's `initialized` notification,
+and a tool call made before it finishes waits for it. A sign-in that fails or times out is not
+restarted on its own, so a user who ignores it is not sent repeated browser tabs; the next tool
+call starts one, and so does a client restart. When the instance cannot be reached (unreachable, as defined under States), opening the session is retried up to 10 times, waiting 1
 second and doubling to at most 5 minutes (about 14 minutes in all), then stops until the client
 restarts; the browser opens only once the instance answers. Only an opening that has not opened
 the browser is retried: once it has, any failure, unreachable included, is a failed sign-in.
@@ -160,13 +183,30 @@ first version registered every session as one "Bytebase MCP (npm)" client. Conse
 client application signs in once per instance, as it would over a direct connection, and the
 `login` command goes away, since it has no client to sign in as.
 
+One application can connect under more than one `clientInfo.name`. The proxy maps the names it
+knows to one application (`clientIdentity` in `src/auth.ts`). A name it doesn't know is its own
+application.
+
+| `clientInfo.name` | Who sends it | Sign-in (client key) | Consent name |
+| - | - | - | - |
+| `claude-ai` | Claude Desktop's Chat | `claude-ai` | Claude via Bytebase MCP |
+| `local-agent-mode-<server>` | Claude Desktop's Code tab and Cowork, one process for both | `claude-ai` | Claude via Bytebase MCP |
+| `<server>-era-probe` | Claude Desktop's startup probe, closed within a second | its own | its own |
+| anything else | any other client | `clientInfo.name` | `<title or name> via Bytebase MCP` |
+
+Sharing Chat's sign-in lets the Code and Cowork process start in S2 with the instance's own list,
+once the user has signed in through either. Before that, it lists the snapshot (D2) and signs in
+itself; under the shared lock (D7), whichever process starts first opens the one browser tab, and
+the other uses the sign-in it saves. The probe stays separate because it needs no tools, and a
+shared sign-in would make it open a session on every launch.
+
 **D7 · Tokens are stored per sign-in, and one lock guards every write.** One file per sign-in at
 `<home>/<instance key>/<client key>.json` (mode 0600, directory 0700), written to a temp file and
 renamed. `home` is `BYTEBASE_MCP_HOME`, by default `~/.bytebase-mcp`: these are credentials, not
 configuration, so not under `~/.config`, which people often sync or keep in dotfile repositories.
 The instance key is host, port and path, so two instances on one host
-under different paths do not collide; the client key is `clientInfo.name` with characters outside
-`[A-Za-z0-9._-]` replaced. Bytebase refresh tokens are single-use (`ConsumeOAuth2RefreshToken` in
+under different paths do not collide; the client key is the application's key from D6, with
+characters outside `[A-Za-z0-9._-]` replaced. Bytebase refresh tokens are single-use (`ConsumeOAuth2RefreshToken` in
 `backend/api/oauth2/token.go`), and clients start one proxy process per session, so several
 processes share one sign-in. Rules:
 
@@ -205,7 +245,7 @@ under the lock and is then sent.
 
 **D8 · Versioning is independent of Bytebase.** The package has its own semver and works with any
 instance from 3.22, the first with MCP OAuth. The snapshot records the Bytebase version it was
-read from (`bytebaseVersion`); that only describes the directory listing. `server.json` keeps
+read from (`bytebaseVersion`); it describes the snapshot, not the instance a user connects to. `server.json` keeps
 following `package.json` (`scripts/sync-version.mjs`).
 
 **D9 · The commands are `serve`, `logout` and `status`.** `serve` (the default) is what clients
@@ -228,21 +268,25 @@ Any other answer means not Bytebase.
 | --- | --- | --- | --- |
 | **S1** No URL configured | A one-line note (no Bytebase instance is connected; set `BYTEBASE_URL` to the instance's external URL in the client's config and restart), then the snapshot's instructions. | The snapshot's tools. | Error result with the same fix. Nothing is sent anywhere. |
 | **S2** Signed in | The instance's own, verbatim. | The session's, cursors passed through. | Forwarded. |
-| **S3** Bytebase, no session | Fixed: names the instance; tools appear after signing in to Bytebase in the browser. Plus the form sentence (D4). | Empty until the session opens, then the session's, announced with `tools/list_changed`. | Waits for the sign-in, then forwards. |
-| **S4** Unreachable, or not Bytebase | Fixed: names the URL and the reason. Unreachable gives the network error or the gateway's status; not Bytebase says to check that the value is the instance's external URL. Plus the form sentence (D4). | Empty; when a retried opening succeeds, as in S3. | Tries to open a session; on failure, an error result with the reason. |
+| **S3** Bytebase, no session | Fixed: names the instance; sign in to Bytebase in the browser; the listed tools are the package's snapshot until then. Plus the form sentence (D4). | The snapshot's tools until the session opens, then the session's, announced with `tools/list_changed`. | Waits for the sign-in under way, or starts one, then forwards. |
+| **S4** Unreachable, or not Bytebase | Fixed: names the URL and the reason. Unreachable gives the network error or the gateway's status; not Bytebase says to check that the value is the instance's external URL. Plus the form sentence (D4). | The snapshot's tools; when a retried opening succeeds, as in S3. | Tries to open a session; on failure, an error result with the reason. |
 
 Rules that hold in every state:
 
-1. A configured proxy describes only tools it read from its instance in this process; the
-   snapshot is read only when no URL is configured.
+1. Once a session has answered `tools/list`, a configured proxy describes only tools it read from
+   its instance in this process. Before that, it lists the snapshot (D2).
 2. A proxy with a URL contacts only that instance. A proxy without one contacts nothing.
 3. Readers take every page: `sync-tools` and the proxy's own reads follow `nextCursor` to the end.
 4. Tool results, errors and elicitation requests from the instance pass through unchanged. The
    package's own errors on `tools/call` (S1, S4, failed sign-in) are tool results with `isError`,
    never JSON-RPC errors, so the model can read the fix. A `tools/list` the proxy cannot answer
-   from a reopened session gets a JSON-RPC error carrying the reason. The one addition to a
-   forwarded result: after a successful `reauthorize` (Bytebase's account-switch tool), the proxy
-   appends a note to reconnect this server and sign in as the account wanted. Instructions do not
+   from a reopened session gets a JSON-RPC error carrying the reason. Two answers from the
+   instance are changed. When it refuses a call with `unknown tool` (the Go SDK's error for a tool it
+   does not serve), the proxy answers with an error result instead. The result names the tool and
+   the snapshot's Bytebase version, and says to reconnect this server for the instance's own list:
+   the client got the name from the snapshot (D2). And after a successful `reauthorize` (Bytebase's
+   account-switch tool), the proxy appends a note to the result to reconnect this server and sign
+   in as the account wanted. Instructions do not
    change until the client reinitializes (D4), so reconnecting is what replaces any that named the
    old account. The note claims nothing about what the client's instructions say: the proxy cannot
    know whether they named an account (older Bytebase releases send none).
@@ -285,9 +329,11 @@ protected-resource document, an OAuth server and an MCP endpoint built with the 
 - Publishing to npm or the MCP registry, making the repository public, claiming the Glama listing.
 - Tool annotations on the server, which Glama's score and vendor preflights read. That is server
   work, and whether `query_database` gets static or mode-aware hints is still open.
-- Checking which clients honor `tools/list_changed`. On a configured user's first run the tools
-  arrive with it after sign-in; a client that ignores it shows them only after a restart, when the
-  stored sign-in makes S2 immediate. Verify Cursor and Claude Desktop before 1.0.
+- Checking which clients honor `tools/list_changed`. Claude Desktop's Chat does; its Code and
+  Cowork process does not (BYT-10611), and keeps the snapshot until Desktop reconnects. Verify
+  Cursor before 1.0.
+- Whether Claude Desktop's tool-call timeout leaves time for a browser sign-in that the first call
+  starts.
 - Asking for the URL with elicitation (D1); headless sign-in (the loopback redirect cannot reach a
   headless machine anyway).
 - An npm snippet on the console's MCP page, and the client application's name in the audit table.
@@ -297,7 +343,8 @@ protected-resource document, an OAuth server and an MCP endpoint built with the 
 ## Kept from the first version
 
 - No tool logic in the package; results pass through untouched.
-- The bundled `tools.json`, `sync-tools` and the README tools table, now for directory listings only.
+- The bundled `tools.json`, `sync-tools` and the README tools table, for directory listings and the
+  time before a session opens.
 - OAuth, not a service-account token: `/mcp` accepts only its own OAuth tokens, bound to the
   external URL.
 - A fixed loopback port, because dynamic client registration stores the redirect URI with the
@@ -315,7 +362,7 @@ protected-resource document, an OAuth server and an MCP endpoint built with the 
 
 | First version | This version | Why |
 | --- | --- | --- |
-| Every client got the bundled list until a live list arrived | Only an unconfigured proxy uses the snapshot; a configured one lists only its instance's tools | Users never see drift (D2) |
+| Every client got the bundled list until a live list arrived | The snapshot until a session answers, then only the instance's tools; a call to a snapshot tool the instance lacks says so | A client that reads the list once still gets tools; drift ends when the session opens or the client reconnects (D2) |
 | Live list read once, first page only | Session's list with cursors passed through; every reader takes every page | Long lists and paging (D2, rule 3) |
 | Instructions from the bundle, or fallback text in the package | Signed in: the instance's own; otherwise package text for the state | D4 |
 | Background sign-in after the first `tools/list` | Sign-in after `initialized`, not restarted on its own after a failure | D5 |

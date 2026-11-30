@@ -5,7 +5,8 @@ import type { Tool } from "@modelcontextprotocol/sdk/types.js";
  * The tool definitions shipped with this package, dumped from a Bytebase
  * release's built-in MCP server by `npm run sync-tools`. They let a directory
  * (Glama, the MCP Registry, awesome lists) start the server and read its tool
- * list without a Bytebase instance; a connected instance's live list wins.
+ * list without a Bytebase instance, and they are a configured server's list
+ * until its session answers (docs/DESIGN.md, D2).
  */
 export interface BundledTools {
   /** Bytebase version the definitions were read from. */
