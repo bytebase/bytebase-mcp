@@ -78,7 +78,6 @@ export class Cards {
   readonly uri = `ui://bytebase/confirmation-card-${randomBytes(6).toString("hex")}.html`;
   private readonly inCall = new AsyncLocalStorage<ForwardedCall>();
   private readonly confirmations = new Map<string, Confirmation>();
-  private counter = 0;
 
   /** The two tools this package adds to the instance's list. */
   tools(): Tool[] {
@@ -151,7 +150,9 @@ export class Cards {
       return Promise.resolve({ action: "cancel" });
     }
     return new Promise<ElicitResult>((resolve, reject) => {
-      const confirmation: Confirmation = { id: `c${++this.counter}`, form, call, answer: resolve };
+      // Random, so the id of a card drawn before a restart never names a confirmation of this
+      // process: that card reloads with this process's key.
+      const confirmation: Confirmation = { id: `c${randomBytes(4).toString("hex")}`, form, call, answer: resolve };
       this.confirmations.set(confirmation.id, confirmation);
       signal.addEventListener(
         "abort",

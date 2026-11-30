@@ -152,6 +152,7 @@ test("D10: only the card's key answers, and the key is in the card's page alone"
     assert.match(text(refused), /only Bytebase's confirmation card can answer/);
   }
   assert.match(log(), /answer_confirmation_card was called without the card's key/);
+  assert.match(log(), /client card-client: elicitation not declared, extensions \{"io\.modelcontextprotocol\/ui":\{"mimeTypes":\["text\/html;profile=mcp-app"\]\}\}; confirmations show as a card/);
 
   const done = await client.callTool({ name: "answer_confirmation_card", arguments: { id, key, action: "accept", content: { choice: "issue" } } });
   assert.equal(text(done), 'run_statement: accept {"choice":"issue"}', "a refused answer left the form open and unanswered");
@@ -177,6 +178,30 @@ test("D10: each form belongs to the call that caused it", async (t) => {
   assert.equal(text(doneB), 'run_statement [B]: accept {"choice":"run"}');
   const doneA = await client.callTool({ name: "answer_confirmation_card", arguments: { id: a.id, key, action: "decline" } });
   assert.equal(text(doneA), "run_statement [A]: decline {}");
+});
+
+test("D10: a card drawn by an earlier process cannot answer for this one", async (t) => {
+  const bytebase = await startFakeBytebase({ forms: true });
+  t.after(() => bytebase.close());
+  const earlier = await connect(t, bytebase);
+  const later = await connect(t, bytebase);
+
+  const old = await park(earlier.client, "run_statement");
+  const current = await park(later.client, "run_statement");
+  assert.notEqual(old.id, current.id, "an id names one confirmation of one process");
+
+  // The earlier process's card reloads its page from the later process, and so holds its key.
+  const earlierUri = (await earlier.client.listTools()).tools.find((tool) => tool.name === "show_confirmation_card")._meta.ui.resourceUri;
+  const reloaded = await later.client.readResource({ uri: earlierUri });
+  const key = reloaded.contents[0].text.match(/window\.BYTEBASE_CARD_KEY = "([^"]+)"/)[1];
+  const stale = await later.client.callTool({ name: "answer_confirmation_card", arguments: { id: old.id, key, action: "accept", content: { choice: "run" } } });
+  assert.ok(stale.isError);
+  assert.equal(text(stale), "This confirmation is no longer open. Nothing ran from this card.");
+
+  const done = await later.client.callTool({ name: "answer_confirmation_card", arguments: { id: current.id, key, action: "decline" } });
+  assert.equal(text(done), "run_statement: decline {}", "the later process's own confirmation was left open");
+  const { key: earlierKey } = await readCard(earlier.client);
+  await earlier.client.callTool({ name: "answer_confirmation_card", arguments: { id: old.id, key: earlierKey, action: "decline" } });
 });
 
 test("D10: a call that asks twice hands the card its second form", async (t) => {

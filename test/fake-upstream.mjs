@@ -372,6 +372,9 @@ export async function startFakeBytebase({ resourceMetadata = true, pageSize = 0,
       state.refreshDelayMs = ms;
     },
     close: () => {
+      // Ends each session's pending requests too: a form a failed test left up would otherwise
+      // hold the test process open until the form's ten-minute timeout.
+      for (const transport of [...sessions.values()]) void transport.close().catch(() => undefined);
       server.closeAllConnections?.();
       return new Promise((resolve) => server.close(resolve));
     },

@@ -154,8 +154,10 @@ export function createServer(config: Config): { server: Server; upstream: () => 
     const capabilities = request.params.capabilities;
     if (config.url && config.card && drawsCards(capabilities) && !declaresForm(capabilities)) cards = new Cards();
     if (config.card) {
+      // What the client declared, as sent: the client's own log may not show it.
+      const declaredAs = (value: unknown) => (value === undefined ? "not declared" : JSON.stringify(value));
       log(
-        `client ${request.params.clientInfo.name}: form elicitation ${declaresForm(capabilities) ? "declared" : "not declared"}, MCP Apps views ${drawsCards(capabilities) ? "declared" : "not declared"}; confirmations ${cards ? "show as a card" : declaresForm(capabilities) ? "show as the client's form" : "are asked in chat"}`,
+        `client ${request.params.clientInfo.name}: elicitation ${declaredAs(capabilities.elicitation)}, extensions ${declaredAs(capabilities.extensions)}; confirmations ${cards ? "show as a card" : declaresForm(capabilities) ? "show as the client's form" : "are asked in chat"}`,
       );
     }
     const { resources: _resources, extensions: _extensions, ...withoutCard } = declared.capabilities;

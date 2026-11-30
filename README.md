@@ -81,11 +81,11 @@ This depends on Claude Desktop drawing a card from a server it starts with a com
 
 | Log line | Meaning |
 | --- | --- |
-| `client claude-ai: ... MCP Apps views not declared; confirmations are asked in chat` | Claude Desktop did not offer to draw cards, so nothing changed |
-| `... MCP Apps views declared; confirmations show as a card` | The card is on |
-| `confirmation c1 waits for the card` | Bytebase asked, and Claude was told to show the card |
+| `client claude-ai: elicitation not declared, extensions not declared; confirmations are asked in chat` | Claude Desktop did not offer to draw cards, so nothing changed. The line prints what it declared, as sent |
+| `client claude-ai: ... extensions {"io.modelcontextprotocol/ui":{"mimeTypes":["text/html;profile=mcp-app"]}}; confirmations show as a card` | The card is on |
+| `confirmation c3f9a1b2 waits for the card` | Bytebase asked, and Claude was told to show the card |
 | `the client read the confirmation card` | Claude Desktop fetched the card to draw it |
-| `confirmation c1 answered: accept` | Your answer reached Bytebase |
+| `confirmation c3f9a1b2 answered: accept` | Your answer reached Bytebase |
 
 ### Commands
 
