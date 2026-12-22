@@ -18,7 +18,7 @@ The package contains no Bytebase logic. Once you sign in, it lists your instance
 
 ## When to use this package
 
-Bytebase serves MCP over HTTP at `<your Bytebase URL>/mcp`, and a client that can connect to it directly needs nothing installed. See the [MCP integration docs](https://docs.bytebase.com/integrations/mcp). This package is for the other cases:
+Bytebase serves MCP over HTTP at `<your Bytebase URL>/mcp`, and a client that can connect to it directly needs nothing installed. See the [MCP setup guide](https://docs.bytebase.com/integrations/mcp/setup) for the steps for each AI tool. This package is for the other cases:
 
 - Your client only starts MCP servers as local commands.
 - Your client connects from the cloud and your instance is private. Claude Desktop and claude.ai reach remote servers [from Anthropic's cloud](https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp), so they cannot reach an instance on `localhost` or behind a VPN.
@@ -59,7 +59,7 @@ Add the server to your MCP client with your instance's external URL:
 }
 ```
 
-When the server first starts, it opens your browser on Bytebase's authorization page. Sign in, review what the session may do, and click **Allow**. Bytebase shows your AI client by name there, and each client application signs in once per instance. The token is stored under `~/.bytebase-mcp/` with owner-only permissions and refreshed automatically; several sessions share it safely. Set `BYTEBASE_MCP_NO_BROWSER=1` to print the sign-in URL instead of opening a browser.
+When the server first starts, it opens your browser on Bytebase's authorization page. Sign in, review what the session may do, and click **Allow access** (**Allow** in older versions). Bytebase shows your AI client by name there, and each client application signs in once per instance. The token is stored under `~/.bytebase-mcp/` with owner-only permissions and refreshed automatically; several sessions share it safely. Set `BYTEBASE_MCP_NO_BROWSER=1` to print the sign-in URL instead of opening a browser.
 
 ### Commands
 
